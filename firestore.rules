@@ -1,0 +1,400 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives & Zero-Trust Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Verified app owner ONLY (strict email_verified check prevents spoofing)
+    function isAppOwner() {
+      return isEmailVerified() && request.auth.token.email == 'abdullahashraf1458@gmail.com';
+    }
+
+    function isDocOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidServerTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidPlanType(plan) {
+      return plan in [
+        'FREE',
+        'MINI_MONTHLY',
+        'PREMIUM_MONTHLY',
+        'PREMIUM_3M',
+        'PREMIUM_6M',
+        'PREMIUM_YEARLY',
+        'PREMIUM_LIFETIME'
+      ];
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.emailVerified is bool &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.preferredLanguage in ['en', 'hi'] &&
+             data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
+             data.easyMode is bool &&
+             data.termsAccepted is bool &&
+             data.termsVersion is string && data.termsVersion.size() >= 1 && data.termsVersion.size() <= 20 &&
+             isValidServerTimestamp(data.termsAcceptedAt) &&
+             isValidPlanType(data.planType) &&
+             (!('planExpiresAt' in data) || data.planExpiresAt is timestamp) &&
+             data.trialUsed is bool &&
+             (!('trialExpiresAt' in data) || data.trialExpiresAt is timestamp) &&
+             data.blocked is bool &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidAppConfig(data) {
+      return data.maintenanceEnabled is bool &&
+             (!('maintenanceMessageEn' in data) || (data.maintenanceMessageEn is string && data.maintenanceMessageEn.size() <= 400)) &&
+             (!('maintenanceMessageHi' in data) || (data.maintenanceMessageHi is string && data.maintenanceMessageHi.size() <= 400)) &&
+             data.latestVersion is string && data.latestVersion.size() >= 1 && data.latestVersion.size() <= 20 &&
+             data.minSupportedVersion is string && data.minSupportedVersion.size() >= 1 && data.minSupportedVersion.size() <= 20 &&
+             data.currentTermsVersion is string && data.currentTermsVersion.size() >= 1 && data.currentTermsVersion.size() <= 20 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.action in [
+               'TERMS_ACCEPTED',
+               'SIGN_IN',
+               'PROFILE_UPDATED',
+               'LOCK_ENABLED',
+               'LOCK_DISABLED',
+               'LOGOUT',
+               'DELETE_REQUESTED'
+             ] &&
+             (!('details' in data) || (data.details is string && data.details.size() <= 200)) &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isValidRecurringRule(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.entryType in ['INCOME', 'EXPENSE', 'BILL'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.paymentMode in ['CASH', 'UPI', 'BANK'] &&
+             data.amountPaise is int && data.amountPaise >= 1 && data.amountPaise <= 99999999900 &&
+             data.frequency in ['DAILY', 'WEEKLY', 'MONTHLY'] &&
+             data.nextDueMillis is int && data.nextDueMillis > 0 &&
+             data.enabled is bool &&
+             (!('lastRunMillis' in data) || (data.lastRunMillis is int && data.lastRunMillis >= 0)) &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.entryType in ['INCOME', 'EXPENSE', 'BILL'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.paymentMode in ['CASH', 'UPI', 'BANK'] &&
+             data.amountPaise is int && data.amountPaise >= 1 && data.amountPaise <= 99999999900 &&
+             (!('sourceRuleId' in data) || (data.sourceRuleId is string && data.sourceRuleId.size() <= 128)) &&
+             data.autoGenerated is bool &&
+             data.recordedAtMillis is int && data.recordedAtMillis > 0 &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isValidReminder(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.kind in ['BILL', 'UDHAAR', 'POCKET_MONEY', 'BACKUP', 'TASK', 'EXPIRY'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+             data.triggerAtMillis is int && data.triggerAtMillis > 0 &&
+             data.repeat in ['ONCE', 'DAILY', 'WEEKLY', 'MONTHLY'] &&
+             data.enabled is bool &&
+             data.done is bool &&
+             data.alarmCode is int && data.alarmCode >= 1 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidTrashItem(data) {
+      return data.itemType in ['RECURRING_RULE', 'REMINDER'] &&
+             data.originalId is string && data.originalId.size() >= 1 && data.originalId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.summary is string && data.summary.size() <= 240 &&
+             data.payload is map && data.payload.size() <= 20 &&
+             data.deletedAtMillis is int && data.deletedAtMillis > 0 &&
+             data.expiresAtMillis is int && data.expiresAtMillis > data.deletedAtMillis &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isValidAutomationLog(data) {
+      return data.kind in ['SYNC', 'RECURRING_RUN', 'REMINDER', 'TRASH_CLEANUP', 'EXPIRY_CHECK', 'MONTHLY_SUMMARY', 'RECEIPT_ALERT'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.details is string && data.details.size() <= 280 &&
+             data.createdAtMillis is int && data.createdAtMillis > 0 &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isValidReceipt(data) {
+      return data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 60 &&
+             data.itemLabel is string && data.itemLabel.size() >= 1 && data.itemLabel.size() <= 100 &&
+             data.amountPaise is int && data.amountPaise >= 0 &&
+             data.utrReference is string && data.utrReference.size() >= 4 && data.utrReference.size() <= 64 &&
+             data.issuedAtMillis is int && data.issuedAtMillis > 0 &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isNotBlocked(userId) {
+      return isAppOwner() ||
+             !exists(/databases/$(database)/documents/users/$(userId)) ||
+             get(/databases/$(database)/documents/users/$(userId)).data.blocked == false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Profile, Preferences, Consent & Protected Plan Metadata
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isDocOwner(userId) || isAppOwner());
+      allow list: if isAppOwner();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isDocOwner(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().email == request.auth.token.email &&
+                       incoming().emailVerified == (request.auth.token.email_verified == true) &&
+                       incoming().termsAccepted == true &&
+                       incoming().planType == 'FREE' &&
+                       !('planExpiresAt' in incoming()) &&
+                       incoming().trialUsed == false &&
+                       !('trialExpiresAt' in incoming()) &&
+                       incoming().blocked == false &&
+                       incoming().keys().hasAll([
+                         'uid', 'displayName', 'email', 'emailVerified',
+                         'preferredLanguage', 'themeMode', 'easyMode',
+                         'termsAccepted', 'termsVersion', 'termsAcceptedAt',
+                         'planType', 'trialUsed', 'blocked',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'displayName', 'email', 'emailVerified', 'photoUrl',
+                         'preferredLanguage', 'themeMode', 'easyMode',
+                         'termsAccepted', 'termsVersion', 'termsAcceptedAt',
+                         'planType', 'planExpiresAt', 'trialUsed', 'trialExpiresAt',
+                         'blocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isAppOwner() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'planType', 'planExpiresAt', 'trialUsed', 'trialExpiresAt',
+                             'blocked', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           isDocOwner(userId) &&
+                           existing().blocked == false &&
+                           incoming().planType == existing().planType &&
+                           incoming().trialUsed == existing().trialUsed &&
+                           incoming().blocked == existing().blocked &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'photoUrl', 'preferredLanguage', 'themeMode',
+                             'easyMode', 'termsAccepted', 'termsVersion', 'termsAcceptedAt',
+                             'emailVerified', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isDocOwner(userId);
+
+      // -----------------------------------------------------------------------
+      // Private User Automation & Financial Subcollections
+      // Strictly isolated to request.auth.uid == userId. App owner DENIED.
+      // -----------------------------------------------------------------------
+      match /recurring_entries/{ruleId} {
+        allow get: if isDocOwner(userId) && isValidId(ruleId);
+        allow list: if isDocOwner(userId);
+        allow create: if isDocOwner(userId) && isValidId(ruleId) && isNotBlocked(userId) &&
+                         incoming().keys().hasAll([
+                           'title', 'entryType', 'category', 'paymentMode', 'amountPaise',
+                           'frequency', 'nextDueMillis', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'entryType', 'category', 'paymentMode', 'amountPaise',
+                           'frequency', 'nextDueMillis', 'enabled', 'lastRunMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidRecurringRule(incoming());
+        allow update: if isDocOwner(userId) && isValidId(ruleId) && isNotBlocked(userId) &&
+                         isValidRecurringRule(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'entryType', 'category', 'paymentMode', 'amountPaise',
+                           'frequency', 'nextDueMillis', 'enabled', 'lastRunMillis', 'updatedAt'
+                         ]);
+        allow delete: if isDocOwner(userId) && isValidId(ruleId);
+      }
+
+      match /ledger_entries/{entryId} {
+        allow get: if isDocOwner(userId) && isValidId(entryId);
+        allow list: if isDocOwner(userId);
+        allow create: if isDocOwner(userId) && isValidId(entryId) && isNotBlocked(userId) &&
+                         incoming().keys().hasAll([
+                           'title', 'entryType', 'category', 'paymentMode', 'amountPaise',
+                           'autoGenerated', 'recordedAtMillis', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'entryType', 'category', 'paymentMode', 'amountPaise',
+                           'sourceRuleId', 'autoGenerated', 'recordedAtMillis', 'createdAt'
+                         ]) &&
+                         isValidLedgerEntry(incoming());
+        allow update: if false;
+        allow delete: if isDocOwner(userId) && isValidId(entryId);
+      }
+
+      match /reminders/{reminderId} {
+        allow get: if isDocOwner(userId) && isValidId(reminderId);
+        allow list: if isDocOwner(userId);
+        allow create: if isDocOwner(userId) && isValidId(reminderId) && isNotBlocked(userId) &&
+                         incoming().keys().hasAll([
+                           'title', 'kind', 'triggerAtMillis', 'repeat', 'enabled', 'done',
+                           'alarmCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'kind', 'note', 'triggerAtMillis', 'repeat', 'enabled', 'done',
+                           'alarmCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidReminder(incoming());
+        allow update: if isDocOwner(userId) && isValidId(reminderId) && isNotBlocked(userId) &&
+                         isValidReminder(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'kind', 'note', 'triggerAtMillis', 'repeat', 'enabled', 'done',
+                           'alarmCode', 'updatedAt'
+                         ]);
+        allow delete: if isDocOwner(userId) && isValidId(reminderId);
+      }
+
+      match /trash_items/{trashId} {
+        allow get: if isDocOwner(userId) && isValidId(trashId);
+        allow list: if isDocOwner(userId);
+        allow create: if isDocOwner(userId) && isValidId(trashId) && isNotBlocked(userId) &&
+                         incoming().keys().hasAll([
+                           'itemType', 'originalId', 'title', 'summary', 'payload',
+                           'deletedAtMillis', 'expiresAtMillis', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'itemType', 'originalId', 'title', 'summary', 'payload',
+                           'deletedAtMillis', 'expiresAtMillis', 'createdAt'
+                         ]) &&
+                         isValidTrashItem(incoming());
+        allow update: if false;
+        allow delete: if isDocOwner(userId) && isValidId(trashId);
+      }
+
+      match /automation_logs/{logId} {
+        allow get: if isDocOwner(userId) && isValidId(logId);
+        allow list: if isDocOwner(userId);
+        allow create: if isDocOwner(userId) && isValidId(logId) && isNotBlocked(userId) &&
+                         incoming().keys().hasAll(['kind', 'title', 'details', 'createdAtMillis', 'createdAt']) &&
+                         incoming().keys().hasOnly(['kind', 'title', 'details', 'createdAtMillis', 'createdAt']) &&
+                         isValidAutomationLog(incoming());
+        allow update: if false;
+        allow delete: if isDocOwner(userId) && isValidId(logId);
+      }
+
+      match /receipts/{receiptId} {
+        allow get: if isDocOwner(userId) && isValidId(receiptId);
+        allow list: if isDocOwner(userId);
+        allow create: if isAppOwner() && isValidId(receiptId) &&
+                         incoming().keys().hasAll([
+                           'receiptNumber', 'itemLabel', 'amountPaise', 'utrReference', 'issuedAtMillis', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'receiptNumber', 'itemLabel', 'amountPaise', 'utrReference', 'issuedAtMillis', 'createdAt'
+                         ]) &&
+                         isValidReceipt(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /app_config/{configId} — Global App Config (Maintenance, Version, Terms)
+    // -------------------------------------------------------------------------
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if false;
+
+      allow create: if isAppOwner() &&
+                       isValidId(configId) &&
+                       incoming().keys().hasAll([
+                         'maintenanceEnabled', 'latestVersion',
+                         'minSupportedVersion', 'currentTermsVersion', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'maintenanceEnabled', 'maintenanceMessageEn', 'maintenanceMessageHi',
+                         'latestVersion', 'minSupportedVersion', 'currentTermsVersion', 'updatedAt'
+                       ]) &&
+                       isValidAppConfig(incoming());
+
+      allow update: if isAppOwner() &&
+                       isValidId(configId) &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'maintenanceEnabled', 'maintenanceMessageEn', 'maintenanceMessageHi',
+                         'latestVersion', 'minSupportedVersion', 'currentTermsVersion', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /audit_logs/{logId} — Append-Only Security Action Logs
+    // -------------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isAppOwner() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAppOwner() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'action', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'action', 'details', 'createdAt']) &&
+                       isValidAuditLog(incoming()) &&
+                       isNotBlocked(request.auth.uid);
+
+      allow update, delete: if false;
+    }
+  }
+}

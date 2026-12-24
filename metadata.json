@@ -1,0 +1,6 @@
+{
+  "name": "RozHisab",
+  "description": "RozHisab by Veyora Labs — calm personal, home, and business ledger with Google Sign-In and Cloud Firestore. Your Work. Your Records. Your Control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
